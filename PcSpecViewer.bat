@@ -76,6 +76,92 @@ function ConvertTo-HtmlText {
     return [System.Net.WebUtility]::HtmlEncode((Get-DisplayValue $Value))
 }
 
+function Get-RedactedText {
+    return '非表示（共有保護）'
+}
+
+function ConvertTo-PublicSafeName {
+    param($Value)
+
+    $text = Get-DisplayValue $Value
+    if ($text -eq 'N/A') {
+        return 'N/A'
+    }
+
+    return Get-RedactedText
+}
+
+function ConvertTo-PublicSafeIp {
+    param($Value)
+
+    if ($null -eq $Value) {
+        return 'N/A'
+    }
+
+    if ($Value -is [array]) {
+        $items = @()
+        foreach ($item in $Value) {
+            $items += ConvertTo-PublicSafeIp $item
+        }
+        $items = @($items | Where-Object { $_ -ne 'N/A' } | Select-Object -Unique)
+        if ($items.Count -eq 0) {
+            return 'N/A'
+        }
+        return ($items -join ', ')
+    }
+
+    $text = Get-DisplayValue $Value
+    if ($text -eq 'N/A') {
+        return 'N/A'
+    }
+
+    if ($text -match ',') {
+        $items = @()
+        foreach ($item in ($text -split '\s*,\s*')) {
+            $items += ConvertTo-PublicSafeIp $item
+        }
+        $items = @($items | Where-Object { $_ -ne 'N/A' } | Select-Object -Unique)
+        if ($items.Count -eq 0) {
+            return 'N/A'
+        }
+        return ($items -join ', ')
+    }
+
+    if ($text -match '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$') {
+        return ('{0}.{1}.x.x' -f $Matches[1], $Matches[2])
+    }
+
+    if ($text -match ':') {
+        return 'IPv6（非表示）'
+    }
+
+    return Get-RedactedText
+}
+
+function Protect-PcSpecDataForPublic {
+    param($Report)
+
+    $Report.Computer.Name = ConvertTo-PublicSafeName $Report.Computer.Name
+    $Report.Computer.User = ConvertTo-PublicSafeName $Report.Computer.User
+
+    foreach ($disk in $Report.Disks) {
+        if ((Get-DisplayValue $disk.Label) -ne 'N/A') {
+            $disk.Label = Get-RedactedText
+        }
+    }
+
+    foreach ($net in $Report.Network) {
+        $net.IPv4 = ConvertTo-PublicSafeIp $net.IPv4
+        $net.IPv6 = ConvertTo-PublicSafeIp $net.IPv6
+        $net.Gateway = ConvertTo-PublicSafeIp $net.Gateway
+        $net.DNS = ConvertTo-PublicSafeIp $net.DNS
+        $net.MACAddress = Get-RedactedText
+    }
+
+    $Report.BIOS.SerialNumber = '標準では非表示'
+    return $Report
+}
+
 function Convert-BytesToReadableSize {
     param($Bytes)
 
@@ -491,7 +577,7 @@ function Get-PcSpecData {
     }
 
     $report.CollectionErrors = @($errors)
-    return $report
+    return (Protect-PcSpecDataForPublic $report)
 }
 
 function Get-OverallStatus {
@@ -936,7 +1022,7 @@ ul {
       <div class="hero-top">
         <div>
           <h1>PC Spec Viewer</h1>
-          <p class="subtitle">あなたのPCスペック診断レポート</p>
+          <p class="subtitle">公開向け・共有保護済みPCスペック診断レポート</p>
         </div>
         <div class="hero-meta">
           <span class="badge">$status</span>
@@ -1010,7 +1096,7 @@ ul {
       <details open>
         <summary>基本情報と共有時の注意</summary>
         <div class="detail-body">
-          <p><span class="badge warn">共有注意</span> PC名、ユーザー名、ローカルIPアドレス、MACアドレスは共有先に注意してください。</p>
+          <p><span class="badge warn">共有保護</span> PC名、ユーザー名、ローカルIPアドレス、MACアドレス、ディスクラベルは標準でマスクしています。</p>
           <table>$computerRows</table>
         </div>
       </details>
@@ -1089,8 +1175,8 @@ ul {
     <section class="section notice">
       <strong>プライバシーについて:</strong>
       <p>このレポートはこのPC内で生成されています。外部サーバーへの送信は行っていません。</p>
-      <p>PC名、ユーザー名、IPアドレスなどが含まれる場合があります。スクリーンショットやファイルを他人に共有する場合は注意してください。</p>
-      <p>シリアル番号はデフォルトで非表示にしています。</p>
+      <p>不特定多数へ共有される可能性を考慮し、PC名、ユーザー名、IPアドレス、MACアドレス、シリアル番号、ディスクラベルは標準で非表示または一部マスクしています。</p>
+      <p>それでも環境情報や機種情報は含まれます。スクリーンショットやファイルを共有する前に内容を確認してください。</p>
     </section>
   </main>
 </body>
@@ -1103,13 +1189,13 @@ function New-PcSpecText {
 
     $builder = New-Object System.Text.StringBuilder
     [void]$builder.AppendLine('PC Spec Viewer')
-    [void]$builder.AppendLine('あなたのPCスペック診断レポート')
+    [void]$builder.AppendLine('公開向け・共有保護済みPCスペック診断レポート')
     [void]$builder.AppendLine(('作成日時: {0}' -f $Report.GeneratedAt.ToString('yyyy-MM-dd HH:mm:ss')))
     [void]$builder.AppendLine('')
     [void]$builder.AppendLine('プライバシーについて:')
     [void]$builder.AppendLine('このレポートはこのPC内で生成されています。外部サーバーへの送信は行っていません。')
-    [void]$builder.AppendLine('PC名、ユーザー名、IPアドレスなどが含まれる場合があります。共有する場合は注意してください。')
-    [void]$builder.AppendLine('シリアル番号はデフォルトで非表示にしています。')
+    [void]$builder.AppendLine('不特定多数へ共有される可能性を考慮し、PC名、ユーザー名、IPアドレス、MACアドレス、シリアル番号、ディスクラベルは標準で非表示または一部マスクしています。')
+    [void]$builder.AppendLine('それでも環境情報や機種情報は含まれます。共有する前に内容を確認してください。')
     [void]$builder.AppendLine('')
 
     [void]$builder.AppendLine('[PC基本情報]')
